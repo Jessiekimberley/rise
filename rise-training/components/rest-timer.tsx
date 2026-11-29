@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { restDisplay } from '@/lib/insights';
 import { scheduleRestChime } from '@/lib/rest-audio';
 
@@ -52,8 +53,9 @@ const miniRadius = 19;
 const miniCircumference = 2 * Math.PI * miniRadius;
 const step = 15;
 
-export function RestTimer({ details, audio, close, onMini }: {
+export function RestTimer({ details, audio, close, onMini, dock }: {
   details: RestDetails; audio: ReturnType<typeof useRestAudio>; close: () => void; onMini?: (mini: boolean) => void;
+  dock?: HTMLElement | null;
 }) {
   const deadline = useRef(details.startedAt + details.seconds * 1_000);
   const audioRef = useRef(audio);
@@ -63,7 +65,7 @@ export function RestTimer({ details, audio, close, onMini }: {
   const drag = useRef<{ y: number; offset: number; handle: boolean } | null>(null);
   const [seconds, setSeconds] = useState(() => Math.max(0, Math.ceil((deadline.current - Date.now()) / 1_000)));
   const [total, setTotal] = useState(details.seconds);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [offset, setOffset] = useState(0);
   const [pulse, setPulse] = useState(false);
   audioRef.current = audio;
@@ -152,21 +154,24 @@ export function RestTimer({ details, audio, close, onMini }: {
   const fraction = total > 0 ? Math.min(1, seconds / total) : 0;
   const clock = restDisplay(seconds);
 
-  if (collapsed) return <div className="rest-mini" role="region" aria-label="Rest timer, minimised">
-    <button type="button" className="rest-mini-open" aria-label="Expand timer" onClick={() => setCollapsed(false)}>
-      <span className="rest-mini-ring" aria-hidden="true">
-        <svg viewBox="0 0 44 44">
-          <circle cx="22" cy="22" r={miniRadius} />
-          <circle cx="22" cy="22" r={miniRadius} strokeDasharray={miniCircumference} strokeDashoffset={miniCircumference * (1 - fraction)} />
-        </svg>
-      </span>
-      <span className="rest-mini-copy">
-        <span role="timer" aria-live="off">{clock}</span>
-        <span>Rest · tap to expand</span>
-      </span>
-    </button>
-    <button type="button" className="rest-mini-skip" onClick={close}>Skip</button>
-  </div>;
+  if (collapsed) {
+    const bar = <div className="rest-mini" role="region" aria-label="Rest timer, minimised">
+      <button type="button" className="rest-mini-open" aria-label="Expand timer" onClick={() => setCollapsed(false)}>
+        <span className="rest-mini-ring" aria-hidden="true">
+          <svg viewBox="0 0 44 44">
+            <circle cx="22" cy="22" r={miniRadius} />
+            <circle cx="22" cy="22" r={miniRadius} strokeDasharray={miniCircumference} strokeDashoffset={miniCircumference * (1 - fraction)} />
+          </svg>
+        </span>
+        <span className="rest-mini-copy">
+          <span role="timer" aria-live="off">{clock}</span>
+          <span>Rest · tap to expand</span>
+        </span>
+      </button>
+      <button type="button" className="rest-mini-skip" onClick={close}>Skip</button>
+    </div>;
+    return dock ? createPortal(bar, dock) : null;
+  }
 
   return <section ref={sheet} className="rest-sheet" role="dialog" aria-label="Rest timer" tabIndex={-1}
     data-dragging={offset > 0 || undefined}

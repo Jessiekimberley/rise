@@ -174,6 +174,7 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
   const [cues, setCues] = useState(false);
   const [rest, setRest] = useState<RestDetails>();
   const [restMini, setRestMini] = useState(false);
+  const [timerSlot, setTimerSlot] = useState<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<'discard' | 'again'>();
@@ -364,7 +365,7 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
       const loggedNumber = justLogged?.number ?? (logged && !kind ? index + 1 : undefined);
       const pair = sample?.seconds != null ? `${sample.seconds}s`
         : sample ? `${sample.weight == null ? '' : `${sample.weight} × `}${sample.reps ?? '—'}${sample.perSide ? `/${sample.perSide}` : ''}` : '';
-      setRestMini(false);
+      setRestMini(true);
       setRest({
         startedAt: Date.now(),
         seconds: exercise.rest,
@@ -376,14 +377,22 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
     }
 
     async function save(set: SetLog) {
-      if (!logged) audio.prime();
+      const finishesExercise = !logged && !kind && !Array.from({ length: count }, (_, position) => position)
+        .some((position) => position !== index && !log.sets[position]);
+      if (!logged && !finishesExercise) audio.prime();
       const saved = await mutate(kind
         ? { type: 'saveWarmup', ...commandSlot, kind, set }
         : { type: 'putSet', ...commandSlot, index, set });
       const entry = effectiveSlot(saved.data, date, planId, original);
       const nextIndex = firstOpenSet(original, entry);
+      if (finishesExercise && nextIndex == null) {
+        await mutate({ type: 'completeExercise', ...commandSlot, rir: null });
+        const following = slots.find((candidate) => candidate !== slot && !candidate.done);
+        go(following ? { slotId: following.original.id, index: following.index } : undefined);
+        return;
+      }
       setSelection({ slotId: original.id, index: nextIndex });
-      if (!logged && !kind) openRest(nextIndex == null ? (nextExercise ?? 'Submit record') : `set ${nextIndex + 1} of ${count}`, { number: index + 1, set });
+      if (!logged && !kind && nextIndex != null) openRest(`set ${nextIndex + 1} of ${count}`, { number: index + 1, set });
     }
 
     async function complete() {
@@ -427,10 +436,10 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
 
     return <div className="workout-logging" data-rest={rest ? restMini ? 'mini' : 'open' : undefined}>
       {sessionBar}
-      {rest && <RestTimer key={rest.startedAt} details={rest} audio={audio} close={clearRest} onMini={setRestMini} />}
+      {rest && <RestTimer key={rest.startedAt} details={rest} audio={audio} close={clearRest} onMini={setRestMini} dock={timerSlot} />}
       <div className="workout-exercise" hidden={cues}>
         <LogSet key={original.id} rows={rows} active={active} exerciseNumber={activeNumber} exerciseCount={slots.length}
-          resting={rest ? restMini ? 'mini' : 'open' : undefined}
+          resting={rest ? restMini ? 'mini' : 'open' : undefined} placeTimer={setTimerSlot}
           workSetCount={count} date={date} data={data} close={() => go()}
           choose={(position) => setSelection({ slotId: original.id, index: position })}
           cues={() => { setCues(true); window.scrollTo(0, 0); }}

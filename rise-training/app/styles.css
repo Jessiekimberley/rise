@@ -309,8 +309,11 @@ button.pill, a.pill { min-height: var(--tap-min); }
 .screen-logger[data-rest="open"] .logger-tools,
 .screen-logger[data-rest="open"] .logger-target { display: none; }
 .screen-logger[data-rest="open"] .logger-heading { margin-bottom: 16px; }
-.screen-logger[data-rest="mini"] { padding-bottom: calc(128px + var(--safe-bottom)); }
-.screen-logger[data-rest="mini"] .logger-footer { bottom: calc(128px + var(--safe-bottom)); }
+.logger-action { min-height: var(--button-primary-h); }
+.logger-action .rest-mini {
+  position: relative; inset: auto; z-index: 1; width: 100%; height: var(--button-primary-h); margin: 0;
+  border-radius: var(--radius-pill); box-shadow: none;
+}
 .logger-status { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; font-size: 13px; }
 .logger-status > span { color: var(--color-ink-muted); }
 .logger-effort { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
