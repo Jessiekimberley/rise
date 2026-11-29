@@ -4,14 +4,15 @@ import { findExercise, findPlan } from './programme';
 import { contentBefore, habitGoals, type ProgrammeSnapshot } from './prescription';
 import { availableWeek } from './weeks';
 import {
-  addDays, datesThrough, displayDate, formatCount, goalSpan, rirDisplay, scheduledProgrammeDay, weekStart,
+  addDays, datesThrough, displayDate, formatCount, goalSpan, rirDisplay, scheduledProgrammeDay, sessionForDate, weekStart,
   type HabitGoals,
 } from './insights';
 
 const empty = '—';
 
 export type WeekChip = { label: string; tone: 'good' | 'plain' };
-export type WeekExercise = { name: string; sets: string };
+export type WeekSetRow = { set: string; weight: string; work: string; rir: string };
+export type WeekExercise = { name: string; sets: string; rows: WeekSetRow[]; note?: string };
 export type WeekNote = { label: string; text: string };
 export type WeekDayState = 'done' | 'today' | 'future' | 'empty';
 export type WeekDay = {
@@ -135,6 +136,16 @@ function formatSet(set: SetLog, kind?: SetKind) {
   return empty;
 }
 
+function setRow(set: SetLog, kind: SetKind | undefined, number: number): WeekSetRow {
+  const side = set.perSide === 'leg' ? '/leg' : set.perSide === 'side' ? '/side' : '';
+  const rir = !kind && set.effort != null ? rirDisplay(10 - set.effort) : '';
+  const label = kind === 'warm-up' ? 'Warm-up' : kind === 'upper' ? 'Upper' : kind === 'lower' ? 'Lower' : String(number);
+  if (set.seconds != null) return { set: label, weight: empty, work: `${set.seconds} s`, rir };
+  if (set.reps != null) return { set: label, weight: set.weight == null ? empty : amount(set.weight), work: `${set.reps}${side}`, rir };
+  if (set.weight != null) return { set: label, weight: amount(set.weight), work: empty, rir };
+  return { set: label, weight: empty, work: empty, rir };
+}
+
 function slotName(session: Session, slotId: string, slot: SlotLog) {
   const planned = session.plan?.exercises.find((exercise) => exercise.id === slotId);
   const logged = loggedSets(slot)[0]?.set;
@@ -148,9 +159,6 @@ function daySessions(data: TrainingData, date: string) {
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-function primarySession(sessions: Session[]) {
-  return sessions.find((session) => !session.finishedAt) ?? sessions.at(-1);
-}
 
 function bestSets(data: TrainingData, start: string, end: string) {
   const best = new Map<string, { name: string; weight: number; reps: number; order: number }>();
@@ -243,23 +251,28 @@ export function buildWeekReport(data: TrainingData, programme: ProgrammeSnapshot
     if (habit?.sleepNote?.trim()) sleepNotes += 1;
     if (habit?.fuellingNote?.trim()) fuelNotes += 1;
     const dayNote = data.dayNotes?.[date]?.trim() ?? '';
-    const sessions = daySessions(data, date);
-    const session = primarySession(sessions);
+    const session = sessionForDate(data, date);
     const slotNotes: string[] = [];
     const exercises: WeekExercise[] = [];
     let logged = 0;
     if (session) {
       for (const [slotId, slot] of orderedSlots(session)) {
+        const note = slot.note?.trim() ?? '';
         const sets = loggedSets(slot);
         if (sets.length) {
           logged += sets.length;
-          exercises.push({ name: slotName(session, slotId, slot), sets: sets.map(({ set, kind }) => formatSet(set, kind)).join(' · ') });
-        }
-        const note = slot.note?.trim();
-        if (note) slotNotes.push(note);
+          let working = 0;
+          exercises.push({
+            name: slotName(session, slotId, slot),
+            sets: sets.map(({ set, kind }) => formatSet(set, kind)).join(' · '),
+            rows: sets.map(({ set, kind }) => setRow(set, kind, kind ? working : ++working)),
+            note: note || undefined,
+          });
+        } else if (note) slotNotes.push(`${slotName(session, slotId, slot)}: ${note}`);
       }
     }
-    if (dayNote || slotNotes.length) workoutNotes += (dayNote ? 1 : 0) + slotNotes.length;
+    const exerciseNotes = exercises.filter((exercise) => exercise.note).length;
+    if (dayNote || slotNotes.length || exerciseNotes) workoutNotes += (dayNote ? 1 : 0) + slotNotes.length + exerciseNotes;
     const notes: WeekNote[] = [];
     const workoutText = [dayNote, slotNotes.join('\n\n')].filter(Boolean).join('\n\n');
     if (workoutText) notes.push({ label: 'Workout note', text: workoutText });
@@ -386,7 +399,10 @@ export function formatWeekReport(report: WeekReport) {
     lines.push(`${day.weekday} ${day.day} · ${day.title}`);
     if (day.subtitle) lines.push(day.subtitle);
     if (day.chips.length) lines.push(day.chips.map((chip) => chip.label).join(' · '));
-    for (const exercise of day.exercises) lines.push(`${exercise.name}: ${exercise.sets}`);
+    for (const exercise of day.exercises) {
+      lines.push(`${exercise.name}: ${exercise.sets}`);
+      if (exercise.note) lines.push(exercise.note);
+    }
     for (const note of day.notes) lines.push(`${note.label}: ${note.text}`);
     lines.push('');
   }

@@ -81,7 +81,9 @@ export const plans: Plan[] = programmeDays.flatMap((day) => {
 const exercises = plans.flatMap((plan) => plan.exercises);
 export { exercises };
 export const findPlan = (id: string) => plans.find((plan) => plan.id === id);
-export const findExercise = (id: string) => exercises.find((exercise) => exercise.id === id);
+const currentId = (id: string) => savedIds[id] ?? id;
+export const findExercise = (id: string) => exercises.find((exercise) => exercise.id === currentId(id));
+export const sameExercise = (loggedId: string, exerciseId: string) => currentId(loggedId) === currentId(exerciseId);
 export const dayTitle = (plan: Plan) => findPlan(plan.id)?.name ?? plan.name;
 
 export function prescribedReps(exercise: Exercise) {

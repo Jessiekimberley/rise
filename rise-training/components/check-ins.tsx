@@ -13,6 +13,14 @@ import type { Mutate } from './training-app';
 const dateWords = { weekday: 'long', day: 'numeric', month: 'long' } as const;
 const errorMessage = (reason: unknown) => reason instanceof Error ? reason.message : 'Could not update the log. Try again.';
 
+function logWeekLabel(start: string, end: string, today: string, thisWeek: string) {
+  const lastWeek = addDays(thisWeek, -7);
+  const range = `${displayDate(start)} – ${displayDate(end)}${end.slice(0, 4) === today.slice(0, 4) ? '' : ` ${end.slice(0, 4)}`}`;
+  if (start === thisWeek) return `This week · ${range}`;
+  if (start === lastWeek) return `Last week · ${range}`;
+  return range;
+}
+
 function workCell(set: ReportSet) {
   return setWork(set) || '—';
 }
@@ -271,7 +279,10 @@ export function CheckIns({ date, data, mutate, destination, goalsFor, setFocused
 }) {
   const [editingId, setEditingId] = useState<string>();
   const [exporting, setExporting] = useState(false);
-  const start = trainingWeekStart(date, data.startedOn);
+  const thisWeek = trainingWeekStart(date, data.startedOn);
+  const earliest = addDays(thisWeek, -52 * 7);
+  const [weekOf, setWeekOf] = useState(thisWeek);
+  const start = weekOf > thisWeek ? thisWeek : weekOf < earliest ? earliest : weekOf;
   const weekEnd = addDays(start, 6);
   const week = datesThrough(start, weekEnd);
   const end = date < weekEnd ? date : weekEnd;
@@ -311,11 +322,20 @@ export function CheckIns({ date, data, mutate, destination, goalsFor, setFocused
       <p className="fine">{displayDate(date, dateWords)}</p>
       <HeadingSentence className="heading-32" lead="Check-in." follow="Sets and reps for Brenna." />
     </header>
+    <div className="log-week-switch" role="group" aria-label="Training log week">
+      <RoundButton className="round-muted" aria-label="Previous week" disabled={start <= earliest} onClick={() => setWeekOf(addDays(start, -7))}>
+        <ChevronLeft size={18} />
+      </RoundButton>
+      <span>{logWeekLabel(start, weekEnd, date, thisWeek)}</span>
+      <RoundButton className="round-muted" aria-label="Next week" disabled={start >= thisWeek} onClick={() => setWeekOf(addDays(start, 7))}>
+        <ChevronRight size={18} />
+      </RoundButton>
+    </div>
     <section className="log-week" aria-label="Training log">
       <h2 className="log-week-title">{report.title}</h2>
       {days.length ? <div className="log-days">{days.map((day, index) => <LogDay key={`${day.date}:${day.order}`} day={day} mutate={mutate}
         noted={days.slice(index + 1).every((item) => item.date !== day.date)} />)}</div>
-        : <p className="fine">No sets logged for this week yet.</p>}
+        : <p className="fine">{start === thisWeek ? 'No sets logged for this week yet.' : 'No sets logged for this week.'}</p>}
     </section>
     <div className="screen-actions">
       <PrimaryButton onClick={() => setExporting(true)}>Export</PrimaryButton>

@@ -2,7 +2,7 @@
 
 import { Check, ChevronLeft, Clock3, Play, Square } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { addDays, compactSet, displayDate, lastPerformance, ordinal, restDisplay, scheduledProgrammeDay, weekStart, workoutElapsedMs, workoutsDoneThisWeek, workoutsThisWeek } from '@/lib/insights';
+import { addDays, compactSet, displayDate, lastExercisePerformance, lastPerformance, lastWorkoutDate, ordinal, prescriptionLine, prescriptionPill, restDisplay, scheduledProgrammeDay, sessionPill, weekStart, workoutElapsedMs, workoutsDoneThisWeek, workoutsThisWeek } from '@/lib/insights';
 import { effectiveSlot, extraIndex, extraKindFor, extraKinds, extraShown, firstOpenSet, orderedSlots, sessionKey, workingSetCount, type ExtraKind, type Session, type SetLog, type TrainingData } from '@/lib/model';
 import { revisionCovering, type ProgrammeSnapshot } from '@/lib/prescription';
 import { canonicalVariant, dayKind, dayTitle, prescribedReps, programmeDays, type Exercise, type Plan } from '@/lib/programme';
@@ -19,7 +19,26 @@ function dayOn(programme: ProgrammeSnapshot, data: TrainingData, date: string) {
   return revisionCovering(programme.state, date)?.days[scheduledProgrammeDay(date, data) - 1] ?? programmeDays[scheduledProgrammeDay(date, data) - 1];
 }
 const shortTarget = (exercise: Exercise) => exercise.target.replace(/ reps\b/, '');
+const briefName = (name: string) => name.replace(/ (with dumbbells|on cable)$/i, '');
 const lastMark = (set: SetLog) => compactSet(set).replace(' kg', '');
+function loggedSetsLine(sets: Record<number, SetLog>) {
+  return Object.keys(sets).map(Number).sort((a, b) => a - b)
+    .flatMap((index) => sets[index] ? [compactSet(sets[index])] : [])
+    .join(' · ');
+}
+function overviewTitle(exercise: Exercise, variant: string) {
+  const name = briefName(exercise.name);
+  const equipment = canonicalVariant(exercise.id, variant) || exercise.variants?.[0] || '';
+  if (!equipment || name.toLowerCase().includes(equipment.toLowerCase())) return name;
+  return `${name} · ${equipment}`;
+}
+function workoutFollow(plan: Plan, data: TrainingData, date: string, active: boolean, completed: number, total: number) {
+  if (active) return `Day ${plan.day}, ${completed} of ${total} done.`;
+  const last = lastWorkoutDate(data, plan, date);
+  if (!last) return `Day ${plan.day}.`;
+  const when = displayDate(last, { weekday: 'long', day: 'numeric', month: 'short' }).replace(/,/g, '');
+  return `Day ${plan.day}, last done ${when}.`;
+}
 function prescribedLoad(exercise: Exercise) {
   const reps = prescribedReps(exercise);
   if (exercise.coachKg != null && reps != null) return `${exercise.coachKg} kg × ${reps}`;
@@ -294,13 +313,17 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
     const finishing = selection.index === undefined && openIndex === undefined;
     const index = selection.index ?? openIndex ?? count - 1;
     const kind = extraKindFor(index);
-    const historyByEquipment = new Map<string, ReturnType<typeof lastPerformance>>();
+    const historyByEquipment = new Map<string, { sets: SetLog[] } | undefined>();
     const workSets = Object.values(log.sets);
     function rowFor(position: number, logged?: SetLog): LogSetRow {
       const exercise = roster.find((item) => item.id === logged?.exerciseId) ?? selectedExercise;
       const variant = logged?.variant ?? log.variant;
       const key = JSON.stringify([exercise.id, variant]);
-      if (!historyByEquipment.has(key)) historyByEquipment.set(key, lastPerformance(data, date, exercise.id, variant));
+      if (!historyByEquipment.has(key)) {
+        historyByEquipment.set(key, variant
+          ? lastPerformance(data, date, exercise.id, variant)
+          : lastExercisePerformance(data, date, exercise.id));
+      }
       const history = historyByEquipment.get(key)?.sets;
       const same = workSets.filter((set) => set.exerciseId === exercise.id && set.variant === variant);
       if (position < 0) return { index: position, exercise, variant, logged, fallback: same.at(-1) ?? history?.at(-1) };
@@ -423,30 +446,40 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
   }
 
   const repeated = !preview && !session ? workoutsDoneThisWeek(data, today).done.get(plan.day) : undefined;
-  const actionText = session?.finishedAt ? 'Back to Today' : !session ? 'Start workout' : next ? `Continue with ${next.exercise.name}` : 'Submit record';
+  const starting = next ?? slots[0];
+  const actionText = session?.finishedAt ? 'Back to Today' : !session ? `Begin with ${briefName(starting.exercise.name)}` : next ? `Continue with ${briefName(next.exercise.name)}` : 'Submit record';
   const prompt = confirming === 'discard'
     ? { text: 'Are you sure? Discarding deletes this workout, including the sets and the gym time.', confirm: 'Yes, discard', pending: 'Discarding…', cancel: 'Keep workout', run: discard }
     : undefined;
   return <>{sessionBar}<section className="screen screen-nav screen-overview">
     <div className="screen-toolbar">
       <RoundButton aria-label="Back to Today" onClick={onBack}><ChevronLeft size={20} /></RoundButton>
-      {!session && <p className="fine">{preview ? 'Preview' : 'Workout date'} · <time dateTime={date}>{displayDate(date, { ...dateWords, year: 'numeric' })}</time></p>}
+      {preview && !session && <p className="fine">Preview · <time dateTime={date}>{displayDate(date, { ...dateWords, year: 'numeric' })}</time></p>}
     </div>
-    <HeadingSentence lead={`${dayTitle(plan)}.`} />
-    <p className="overview-progress" role="status">{session ? `${completed} of ${slots.length} exercises done` : `Day ${plan.day} · ${slots.length} exercises`}</p>
-    <RowStack className="workout-exercises">
-      {slots.map(({ original, exercise, log, index, done }) => {
-        const prior = lastPerformance(data, date, exercise.id, log.variant)?.sets.at(-1);
-        const upcoming = session && !session.finishedAt && next?.original.id === original.id;
-        return <Row key={original.id} className={done ? 'workout-row-done' : upcoming ? 'workout-row-next' : ''} current={upcoming}
-          label={<>{`${original.warmupSets ? `${original.warmupSets} warm-up · ` : ''}${workingSetCount(original.sets, log)} × ${shortTarget(exercise)} · ${restLabel(exercise)}${effortMark(original)}`}
-            {(log.note ?? '').trim() && <span className="exercise-note">{log.note.trim()}</span>}</>}
-          value={`${exercise.name}${log.variant ? ` · ${canonicalVariant(exercise.id, log.variant)}` : ''}`}
-          onClick={preview || busy || confirming || !session ? undefined : () => void open({ slotId: original.id, index })}
-          end={done ? <Pill><Check size={16} aria-hidden="true" />Done</Pill>
-            : upcoming ? <Pill className="pill-dark">Up next</Pill> : prior ? <Pill>Last {compactSet(prior)}</Pill> : undefined} />;
-      })}
-    </RowStack>
+    <HeadingSentence lead={`${dayTitle(plan)}.`} follow={session?.finishedAt
+      ? `Day ${plan.day}, logged ${displayDate(date, { weekday: 'long', day: 'numeric', month: 'short' }).replace(/,/g, '')}.`
+      : workoutFollow(plan, data, date, Boolean(session), completed, slots.length)} />
+    <div className="overview-list">
+      <RowStack className="workout-exercises">
+        {slots.map(({ original, exercise, log, index, done }) => {
+          const past = lastExercisePerformance(data, date, exercise.id, log.variant);
+          const prior = past?.sets.at(-1);
+          const sets = workingSetCount(original.sets, log);
+          const upcoming = !done && !session?.finishedAt && next?.original.id === original.id;
+          const loggedMark = prior ? sessionPill(prior, exercise.metric) : '';
+          const recorded = session?.finishedAt ? loggedSetsLine(log.sets) : '';
+          const mark = loggedMark || prescriptionPill(exercise, sets);
+          return <Row key={original.id} className={done ? 'workout-row-done' : ''} current={upcoming}
+            label={<>{recorded || prescriptionLine(exercise, sets)}
+              {(log.note ?? '').trim() && <span className="exercise-note">{log.note.trim()}</span>}</>}
+            value={overviewTitle(exercise, log.variant || past?.variant || '')}
+            onClick={preview || busy || confirming || !session ? undefined : () => void open({ slotId: original.id, index })}
+            end={done ? <Pill><Check size={16} aria-hidden="true" />Done</Pill>
+              : <Pill className={upcoming && loggedMark ? 'pill-dark' : ''}>{mark}</Pill>} />;
+        })}
+      </RowStack>
+      {slots.some(({ exercise, log }) => Boolean(lastExercisePerformance(data, date, exercise.id, log.variant)?.sets.length)) && <p className="overview-note">Right side shows your last session</p>}
+    </div>
     {error && !confirming && <p className="notice" role="alert">{error}</p>}
     <div className="screen-actions">
       {prompt ? <>

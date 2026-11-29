@@ -1,3 +1,4 @@
+import { connection } from 'next/server';
 import { TrainingApp } from '@/components/training-app';
 import { ownerId } from '@/lib/access';
 import { temporarySchedule, todayKey } from '@/lib/insights';
@@ -5,7 +6,10 @@ import { productionProgramme, productionStore } from '@/lib/neon';
 import { trainingLogView } from '@/lib/storage';
 import programme from '../design-handover/programme.json';
 
+export const dynamic = 'force-dynamic';
+
 export default async function Home() {
+  await connection();
   const store = productionStore();
   const today = todayKey();
   let snapshot = await store.load(ownerId);

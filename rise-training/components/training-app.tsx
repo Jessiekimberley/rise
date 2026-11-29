@@ -7,25 +7,27 @@ import { Habits } from './habits';
 import { ProgrammeEditor } from './programme';
 import { Today } from './today';
 import { Workout } from './workout';
-import { scheduledProgrammeDay, todayKey } from '@/lib/insights';
+import { scheduledProgrammeDay, sessionForDate, todayKey } from '@/lib/insights';
 import { habitGoals, type ProgrammeSnapshot } from '@/lib/prescription';
 import { type Command, type TrainingData, type TrainingSnapshot } from '@/lib/model';
 import { weekPlans } from '@/lib/weeks';
 import { docUrl, type DocTarget } from '@/lib/coach-doc';
 import type { ProgrammeReview } from '@/lib/programme-review';
+import { WeeklyCheckInReminder } from './weekly-check-in';
 import { FloatingNav, PageGradient, tabs, type Tab } from './ui';
 
 export type Mutate = (command: Command) => Promise<TrainingSnapshot>;
 type WorkoutSelection = { planId: string; date?: string };
 
 function tabFromHash(): Tab {
-  return tabs.find((tab) => `#${tab.id}` === window.location.hash)?.id ?? 'today';
+  const id = window.location.hash.slice(1);
+  if (id === 'programme' || tabs.some((tab) => tab.id === id)) return id as Tab;
+  return 'today';
 }
 
 function workoutFor(date: string, data: TrainingData, programme: ProgrammeSnapshot) {
-  const active = Object.values(data.sessions).filter((session) => session.date === date && !session.finishedAt)
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-  return active?.planId ?? weekPlans(data, date, undefined, programme).find((plan) => plan.day === scheduledProgrammeDay(date, data))?.id ?? '';
+  const scheduled = weekPlans(data, date, undefined, programme).find((plan) => plan.day === scheduledProgrammeDay(date, data))?.id ?? '';
+  return sessionForDate(data, date, scheduled)?.planId ?? scheduled;
 }
 
 async function post(path: string, body: unknown) {
@@ -165,7 +167,7 @@ export function TrainingApp({ initial, programme: initialProgramme, today: initi
   return <PageGradient className={[tab === 'today' && 'page-today', tab === 'programme' && 'page-wide'].filter(Boolean).join(' ')}>
     <main id="main-content">
       {tab === 'today' && <Today key={`${today}:${data.startedOn}`} today={today} data={data} programme={programme} initials={initials} firstName={firstName} openWorkout={openWorkout}
-        openHabits={() => navigate('habits')} mutate={mutate} />}
+        openHabits={() => navigate('habits')} openProgramme={() => navigate('programme')} mutate={mutate} />}
       {tab === 'train' && <Workout key={`${workoutDate}:${planId}`} date={workoutDate} today={today} planId={planId} data={data} programme={programme}
         onOpen={pinWorkout} onLogToday={(id) => openWorkout(id, today)}
         onPlan={(id) => selectWorkout({ ...workout, planId: id, date: fixedWorkoutDate })}
@@ -175,6 +177,7 @@ export function TrainingApp({ initial, programme: initialProgramme, today: initi
         destination={data.docs?.checkIns ?? configuredDoc} setFocused={setFocused} />}
       {tab === 'programme' && <ProgrammeEditor today={today} data={data} programme={programme} onSave={saveProgramme} leaveGuard={leaveGuard} />}
     </main>
+    <WeeklyCheckInReminder today={today} paused={focused} />
     {!focused && <FloatingNav tab={tab} onNavigate={(to) => {
       if (to === tab) { window.scrollTo(0, 0); return; }
       if (to === 'train') setToday(todayKey());

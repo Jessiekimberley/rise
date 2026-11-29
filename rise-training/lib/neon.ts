@@ -23,7 +23,7 @@ function developmentQuery(path: string): Promise<Query> {
 export function neonQuery() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Neon database connection is missing.');
-  return neon(url).query;
+  return neon(url, { fetchOptions: { cache: 'no-store' } }).query;
 }
 
 export function productionProgramme() {

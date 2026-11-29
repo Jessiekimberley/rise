@@ -28,13 +28,8 @@
       ]
     },
     {
-      "day": 3, "type": "active-rest", "title": "Active rest",
-      "guidance": [
-        "BFT class or 20 min run",
-        "Still hitting step goal so taking morning/evening walks, walks after meals, etc.",
-        "Any tightness or soreness? Walking will help, stretch, use a roller, light yoga, etc.",
-        "Journaling, meal prep - anything you need to do to reflect on your progress and to plan ahead for tomorrow"
-      ]
+      "day": 3, "type": "cardio", "title": "Cardio", "note": "Outdoors on nice days",
+      "options": ["20-30 min run", "BFT class", "45-60 min outdoor walk/hike", "45-60 min outdoor cycle", "Yoga or pilates if you enjoy", "Swim, sports with the kids, etc."]
     },
     {
       "day": 4, "type": "strength", "title": "Lower body",
@@ -57,8 +52,13 @@
       ]
     },
     {
-      "day": 6, "type": "cardio", "title": "Cardio", "note": "Outdoors on nice days",
-      "options": ["20-30 min run", "BFT class", "45-60 min outdoor walk/hike", "45-60 min outdoor cycle", "Yoga or pilates if you enjoy", "Swim, sports with the kids, etc."]
+      "day": 6, "type": "active-rest", "title": "Active rest",
+      "guidance": [
+        "BFT class or 20 min run",
+        "Still hitting step goal so taking morning/evening walks, walks after meals, etc.",
+        "Any tightness or soreness? Walking will help, stretch, use a roller, light yoga, etc.",
+        "Journaling, meal prep - anything you need to do to reflect on your progress and to plan ahead for tomorrow"
+      ]
     },
     {
       "day": 7, "type": "active-rest", "title": "Active rest",

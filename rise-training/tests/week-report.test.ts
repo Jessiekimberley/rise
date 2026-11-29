@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { blocksForDates, sessionForDate } from '../lib/insights';
 import { buildWeekReport, formatWeekReport, presentCheckIn } from '../lib/week-report';
 import { emptyHabits, type Session, type SetLog, type TrainingData } from '../lib/model';
 import { emptyProgramme, type ProgrammeSnapshot } from '../lib/prescription';
@@ -124,8 +125,13 @@ test('the week report is built from logged sets, habits and check-ins', () => {
   assert.equal(mondayReport.chips[0].tone, 'good');
   assert.equal(mondayReport.chips[1].label, 'Water ✓');
   assert.equal(mondayReport.exercises[0].sets, '60 × 8 (2) · 62.5 × 7 (1)');
+  assert.deepEqual(mondayReport.exercises[0].rows, [
+    { set: '1', weight: '60', work: '8', rir: '2' },
+    { set: '2', weight: '62.5', work: '7', rir: '1' },
+  ]);
+  assert.equal(mondayReport.exercises[0].note, 'Leg press felt strong, last two sets were a grind.');
   assert.match(mondayReport.notes[0].text, /Easy session/);
-  assert.match(mondayReport.notes[0].text, /Leg press felt strong/);
+  assert.doesNotMatch(mondayReport.notes[0].text, /Leg press felt strong/);
   assert.equal(report.days[1].chips[1].label, 'Water ✗');
   assert.equal(report.days[1].chips[1].tone, 'plain');
   assert.equal(report.days[2].title, 'Workout 6 · Cardio');
@@ -133,6 +139,7 @@ test('the week report is built from logged sets, habits and check-ins', () => {
   assert.equal(report.days[3].state, 'today');
   assert.equal(report.days[3].subtitle, 'Today · in progress · 2 of 4 sets');
   assert.equal(report.days[3].exercises[0].sets, '20 × 8 (warm-up) · 42.5 × 8 (2)');
+  assert.deepEqual(report.days[3].exercises[0].rows[0], { set: 'Warm-up', weight: '20', work: '8', rir: '' });
   assert.equal(report.days[4].subtitle, 'Left this week: Workouts 2, 3, 5 and 7');
 
   assert.equal(report.lifts.find((lift) => lift.name === 'Leg Press')?.now, '62.5 × 7');
@@ -143,5 +150,31 @@ test('the week report is built from logged sets, habits and check-ins', () => {
   assert.equal(report.checkIns[0].question, 'Can I add weight on squats next week?');
   assert.equal(presentCheckIn('Monday, 23 Nov · Lower body\nLeg Press, set 1: 60 kg').logOnly, true);
   assert.match(formatWeekReport(report), /Leg Press: 60 × 8 \(2\)/);
+  assert.match(formatWeekReport(report), /Leg press felt strong/);
   assert.doesNotMatch(formatWeekReport(report), /1,000 steps/);
+});
+
+test('a finished workout stays on its day when a later unfinished entry was also saved', () => {
+  const finished: Session = {
+    date: '2026-11-27', planId: 'lower-2', startedAt: '2026-11-27T01:26:00.000Z', finishedAt: '2026-11-27T02:27:00.000Z',
+    plan: { id: 'lower-2', day: 4, name: 'Lower body', exercises: [{ id: 'squat', name: 'Back squat', target: '8 reps', sets: 4, rest: 120, cue: '' }] },
+    slots: { squat: { exerciseId: 'squat', variant: '', note: '', sets: { 0: logged({ exerciseId: 'squat', weight: 50, reps: 8 }) } } },
+  };
+  const stub: Session = {
+    date: '2026-11-27', planId: 'upper-2', startedAt: '2026-11-27T05:57:00.000Z',
+    plan: { id: 'upper-2', day: 5, name: 'Upper body', exercises: [{ id: 'shoulder-press', name: 'Shoulder press', target: '8 reps', sets: 3, rest: 90, cue: '' }] },
+    slots: { 'shoulder-press': { exerciseId: 'shoulder-press', variant: '', note: '', sets: { 0: logged({ exerciseId: 'shoulder-press', weight: null, reps: 8 }) } } },
+  };
+  const data: TrainingData = {
+    ...blank(),
+    sessions: { '2026-11-27:lower-2': finished, '2026-11-27:upper-2': stub },
+  };
+  assert.equal(sessionForDate(data, '2026-11-27', 'upper-2')?.planId, 'lower-2');
+  const report = buildWeekReport(data, programme, '2026-11-27', '2026-11-23');
+  const friday = report.days.find((day) => day.date === '2026-11-27');
+  assert.equal(friday?.title, 'Workout 4 · Lower body');
+  assert.match(friday?.exercises[0]?.sets ?? '', /50/);
+  const blocks = blocksForDates(data, ['2026-11-27']);
+  assert.equal(blocks.filter((day) => day.date === '2026-11-27' && day.sets.length).length, 1);
+  assert.equal(blocks.find((day) => day.sets.length)?.workout, 'Lower body');
 });

@@ -24,14 +24,45 @@ export function WeekControls({ start, today, onStart, onAdjust }: {
   </div>;
 }
 
+function setPair(row: { weight: string; work: string }) {
+  const weight = row.weight === '—' ? '' : row.weight;
+  const work = row.work === '—' ? '' : row.work;
+  if (weight && work) return <span className="week-pair"><span>{weight}</span><span>×</span><span>{work}</span></span>;
+  return <span className="week-pair"><span>{weight || work || '—'}</span></span>;
+}
+
+function DaySets({ day }: { day: WeekDay }) {
+  const rank = (label: string) => label === 'Warm-up' ? -1 : label === 'Upper' ? 100 : label === 'Lower' ? 101 : Number(label);
+  const columns = [...new Set(day.exercises.flatMap((exercise) => exercise.rows.map((row) => row.set)))].sort((a, b) => rank(a) - rank(b));
+  return <div className="week-log-wrap">
+    <table className="week-log" aria-label="Sets logged">
+      <thead>
+        <tr>
+          <th scope="col">Exercise</th>
+          {columns.map((column) => <th key={column} scope="col">{Number.isFinite(Number(column)) ? <span className="week-pair"><span>{column}</span></span> : column}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {day.exercises.map((exercise, exerciseIndex) => {
+          const bySet = new Map(exercise.rows.map((row) => [row.set, row]));
+          return <tr key={`${exercise.name}-${exerciseIndex}`}>
+            <th scope="row">{exercise.name}{exercise.note && <small>{exercise.note}</small>}</th>
+            {columns.map((column) => {
+              const row = bySet.get(column);
+              return <td key={column}>{row ? <>{setPair(row)}{row.rir && <small>RIR {row.rir}</small>}</> : null}</td>;
+            })}
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
 function DayBody({ day }: { day: WeekDay }) {
   return <div className="week-day-body">
     <div>
-      <p className="admin-kicker">Sets logged · weight × reps (RIR)</p>
-      {day.exercises.length ? day.exercises.map((exercise) => <div key={exercise.name} className="week-set">
-        <span>{exercise.name}</span>
-        <span>{exercise.sets}</span>
-      </div>) : <p className="fine">No sets logged.</p>}
+      <p className="admin-kicker">Sets logged</p>
+      {day.exercises.length ? <DaySets day={day} /> : <p className="fine">No sets logged.</p>}
     </div>
     {day.notes.length > 0 && <div className="week-notes">
       {day.notes.map((note) => <p key={note.label}><span>{note.label}</span><strong>{note.text}</strong></p>)}

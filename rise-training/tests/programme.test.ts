@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { lastExercisePerformance, lastWorkoutDate, prescriptionLine, prescriptionPill, sessionPill } from '../lib/insights';
 import { applyCommand, createData, sessionKey, type SetLog } from '../lib/model';
 import { plans } from '../lib/programme';
 import {
@@ -26,9 +27,68 @@ test('Brenna’s latest programme replaces calf raises and keeps the split-squat
   assert.equal(crunch?.rest, 90);
   assert.equal(lower?.exercises.find((exercise) => exercise.id === 'split-squat')?.video, 'https://youtube.com/shorts/uBSoEWZu07k');
   const days = baselineDays();
-  assert.equal(days.find((day) => day.day === 3)?.guidance?.[0], 'BFT class or 20 min run');
+  assert.equal(days.find((day) => day.day === 3)?.type, 'cardio');
+  assert.deepEqual(days.find((day) => day.day === 3)?.options?.slice(0, 2), ['20-30 min run', 'BFT class']);
+  assert.equal(days.find((day) => day.day === 6)?.type, 'active-rest');
+  assert.equal(days.find((day) => day.day === 6)?.guidance?.[0], 'BFT class or 20 min run');
   assert.equal(days.find((day) => day.day === 7)?.guidance?.[0], 'BFT class or 20 min run');
-  assert.deepEqual(days.find((day) => day.day === 6)?.options?.slice(0, 2), ['20-30 min run', 'BFT class']);
+});
+
+test('day 4 overview uses the prescribed sets, reps and rest', () => {
+  const lower = plans.find((plan) => plan.id === 'lower-2');
+  assert.ok(lower);
+  assert.deepEqual(lower.exercises.map((exercise) => prescriptionLine(exercise, exercise.sets)), [
+    '4 sets × 8 reps · rest 2:00',
+    '3 sets × 10 reps · rest 1:30',
+    '3 sets × 8 reps per leg · rest 1:30',
+    '3 sets × 10 reps · rest 1:30',
+    '3 sets × 12–15 reps · rest 1:00',
+  ]);
+  assert.deepEqual(lower.exercises.map((exercise) => prescriptionPill(exercise, exercise.sets)), [
+    '4 sets · 8 reps', '3 sets · 10 reps', '3 sets · 8 reps per leg', '3 sets · 10 reps', '3 sets · 12–15 reps',
+  ]);
+  assert.deepEqual(lower.exercises.map((exercise) => exercise.metric === 'seconds' ? 'seconds' : exercise.metric === 'bodyweight' ? 'bodyweight' : 'weight'), [
+    'weight', 'weight', 'weight', 'weight', 'bodyweight',
+  ]);
+  const logged = (weight: number | null, reps: number | null, extra: Partial<SetLog> = {}): SetLog => ({
+    exerciseId: 'squat', variant: 'Barbell', weight, reps, seconds: null, effort: null, ...extra,
+  });
+  assert.equal(sessionPill(logged(40, 8)), '40 kg · 8 reps');
+  assert.equal(sessionPill(logged(25, 10)), '25 kg · 10 reps');
+  assert.equal(sessionPill(logged(2, 8)), '2 kg · 8 reps');
+  assert.equal(sessionPill(logged(62.5, 7)), '62.5 kg · 7 reps');
+  assert.equal(sessionPill(logged(null, null, { seconds: 45 })), '45 s');
+  assert.equal(sessionPill(logged(null, 12), 'bodyweight'), '12 reps');
+  const data = createData();
+  data.sessions['2026-11-19:lower-2'] = {
+    date: '2026-11-19', planId: 'lower-2', startedAt: '2026-11-19T01:00:00Z', finishedAt: '2026-11-19T02:00:00Z',
+    slots: { squat: { exerciseId: 'squat', variant: '', note: '', sets: { 0: logged(40, 8), 3: logged(42.5, 8) } } },
+  };
+  const found = lastExercisePerformance(data, '2026-11-27', 'squat');
+  assert.equal(found?.variant, 'Barbell');
+  assert.equal(found?.sets.at(-1)?.reps, 8);
+  assert.equal(sessionPill(found!.sets.at(-1)!), '42.5 kg · 8 reps');
+  assert.equal(lastWorkoutDate(data, { id: 'lower-2', day: 4 }, '2026-11-27'), '2026-11-19');
+  const plank = plans.flatMap((plan) => plan.exercises).find((exercise) => exercise.id === 'plank');
+  assert.equal(plank && prescriptionLine(plank, plank.sets), '3 sets × 30 s–1 min · rest 1:00');
+});
+
+test('older logs still count as the same exercise after ids were shortened', () => {
+  const data = createData();
+  const set = (exerciseId: string, extra: Partial<SetLog>): SetLog => ({
+    exerciseId, variant: '', weight: null, reps: null, seconds: null, effort: null, ...extra,
+  });
+  data.sessions['2026-11-19:lower-1'] = {
+    date: '2026-11-19', planId: 'lower-1', startedAt: '2026-11-19T01:00:00Z', finishedAt: '2026-11-19T02:00:00Z',
+    slots: {
+      'leg-extensions': { exerciseId: 'leg-extensions', variant: '', note: '', sets: { 1: set('leg-extensions', { weight: 25, reps: 12 }) } },
+      'walking-lunges': { exerciseId: 'walking-lunges', variant: '', note: '', sets: { 2: set('walking-lunges', { weight: 2, reps: 8 }) } },
+      'forearm-plank': { exerciseId: 'forearm-plank', variant: '', note: '', sets: { 0: set('forearm-plank', { seconds: 45 }) } },
+    },
+  };
+  assert.equal(sessionPill(lastExercisePerformance(data, '2026-11-27', 'leg-extension')!.sets.at(-1)!), '25 kg · 12 reps');
+  assert.equal(sessionPill(lastExercisePerformance(data, '2026-11-27', 'walking-lunge')!.sets.at(-1)!), '2 kg · 8 reps');
+  assert.equal(sessionPill(lastExercisePerformance(data, '2026-11-27', 'plank')!.sets.at(-1)!, 'seconds'), '45 s');
 });
 
 test('the editor round-trips the current programme without inventing changes', () => {

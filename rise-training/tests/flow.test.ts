@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { appendCheckIn, type DocsConfig } from '../lib/google';
-import { blocksForDates, buildReport, lastPerformance, ordinal, progressPoints, scheduledProgrammeDay, temporarySchedule, todayKey, trainingWeekStart, weekStart, workoutElapsedMs, workoutsDoneThisWeek, workoutsThisWeek } from '../lib/insights';
+import { blocksForDates, buildReport, checkInReminderWeek, lastPerformance, ordinal, progressPoints, scheduledProgrammeDay, temporarySchedule, todayKey, trainingWeekStart, weekStart, workoutElapsedMs, workoutsDoneThisWeek, workoutsThisWeek } from '../lib/insights';
 import { applyCommand, commandSchema, createData, effectiveSlot, emptyHabits, sessionKey, type SetLog } from '../lib/model';
 import { plans, prescribedReps } from '../lib/programme';
 import { reviewProgramme } from '../lib/programme-review';
@@ -491,6 +491,23 @@ test('the temporary workout dates preserve the programme calendar and expire aft
   assert.equal(trainingWeekStart('2026-11-25', startedOn), startedOn);
 });
 
+test('cardio can move to Saturday for one week and back again', () => {
+  const data = createData();
+  const week = '2026-11-30';
+  const now = '2026-11-27T00:00:00Z';
+  assert.equal(scheduledProgrammeDay('2026-12-02', data), 3);
+  assert.equal(scheduledProgrammeDay('2026-12-05', data), 6);
+  applyCommand(data, { type: 'swapWeekDays', week }, now);
+  assert.equal(scheduledProgrammeDay('2026-12-02', data), 6);
+  assert.equal(scheduledProgrammeDay('2026-12-05', data), 3);
+  assert.equal(scheduledProgrammeDay('2026-11-25', data), 1);
+  assert.equal(scheduledProgrammeDay('2026-12-09', data), 3);
+  applyCommand(data, { type: 'swapWeekDays', week }, now);
+  assert.equal(scheduledProgrammeDay('2026-12-02', data), 3);
+  assert.equal(scheduledProgrammeDay('2026-12-05', data), 6);
+  assert.throws(() => applyCommand(data, { type: 'swapWeekDays', week: '2026-12-02' }, now), /Pick a week/);
+});
+
 test('reviewed midweek changes preserve started workouts, and recurring swaps keep set histories separate', () => {
   const data = createData();
   const date = '2026-11-23';
@@ -537,6 +554,20 @@ test('a workout counts once between Monday and Sunday in Auckland', () => {
   assert.equal(still.done.get(3)?.weekday, 'Mon');
   assert.throws(() => applyCommand(createData(), { type: 'logWorkout', workoutNumber: 1 }, '2026-11-26T01:00:00.000Z'), /strength/);
 
+  const cardio = createData();
+  const loggedAt = '2026-11-22T11:00:00.000Z';
+  assert.equal(commandSchema.safeParse({ type: 'logWorkout', workoutNumber: 3, note: 'BFT class' }).success, true);
+  applyCommand(cardio, { type: 'dayNote', date: '2026-11-23', text: 'Knee felt good.' }, loggedAt);
+  applyCommand(cardio, { type: 'logWorkout', workoutNumber: 3, note: '  20-30 min run  ' }, loggedAt);
+  assert.equal(cardio.dayNotes?.['2026-11-23'], 'Knee felt good.\nCardio: 20-30 min run');
+  applyCommand(cardio, { type: 'logWorkout', workoutNumber: 3, note: 'Park walk with the kids' }, loggedAt);
+  assert.equal(cardio.dayNotes?.['2026-11-23'], 'Knee felt good.\nCardio: Park walk with the kids');
+  assert.match(buildReport(cardio, 'weekly', '2026-11-23', '2026-11-23').text, /Notes: Knee felt good\.\nCardio: Park walk with the kids/);
+  applyCommand(cardio, { type: 'logWorkout', workoutNumber: 3, note: '   ' }, loggedAt);
+  assert.equal(cardio.dayNotes?.['2026-11-23'], 'Knee felt good.\nCardio: Park walk with the kids');
+  assert.throws(() => applyCommand(cardio, { type: 'logWorkout', workoutNumber: 6, note: 'Walk' }, loggedAt), /cardio/);
+  assert.throws(() => applyCommand(createData(), { type: 'logWorkout', workoutNumber: 3, note: 'x'.repeat(2_000) }, loggedAt), /too long/);
+
   const strength = createData();
   const set: SetLog = { exerciseId: 'leg-press', variant: '', weight: 40, reps: 8, seconds: null, effort: null };
   applyCommand(strength, { type: 'putSet', date: '2026-11-23', planId: 'lower-1', slotId: 'leg-press', index: 0, set }, '2026-11-23T01:00:00.000Z');
@@ -549,4 +580,14 @@ test('a workout counts once between Monday and Sunday in Auckland', () => {
   assert.equal(workoutsDoneThisWeek(strength, '2026-11-26').count, 1);
   assert.equal(workoutsDoneThisWeek(strength, '2026-11-26').done.get(1)?.weekday, 'Mon');
   assert.equal(workoutsDoneThisWeek(strength, '2026-11-30').count, 0);
+});
+
+test('the weekly check-in reminder is due each Friday', () => {
+  const friday = '2026-11-27';
+  const week = weekStart(friday);
+  assert.equal(checkInReminderWeek('2026-11-26'), '');
+  assert.equal(checkInReminderWeek(friday), week);
+  assert.equal(checkInReminderWeek(friday, week), '');
+  assert.equal(checkInReminderWeek('2026-11-28'), '');
+  assert.equal(checkInReminderWeek('2026-12-04'), weekStart('2026-12-04'));
 });

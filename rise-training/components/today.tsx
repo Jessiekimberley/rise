@@ -2,9 +2,9 @@
 
 import Image from 'next/image';
 import { CalendarDays, ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
-import { addDays, displayDate, scheduledProgrammeDay, todayKey, weekStart, workoutsDoneThisWeek } from '@/lib/insights';
-import { orderedSlots, sessionKey, type Session, type TrainingData } from '@/lib/model';
+import { useEffect, useId, useRef, useState } from 'react';
+import { addDays, displayDate, scheduledProgrammeDay, sessionForDate, todayKey, weekStart, workoutsDoneThisWeek } from '@/lib/insights';
+import { orderedSlots, type Session, type TrainingData } from '@/lib/model';
 import { dayKind, dayTitle, type Plan } from '@/lib/programme';
 import { contentBefore, revisionCovering, type ProgrammeDay, type ProgrammeSnapshot } from '@/lib/prescription';
 import { availableWeek, weekPlans, workoutPlan } from '@/lib/weeks';
@@ -34,10 +34,10 @@ function HomeLayoutSwitch({ layout, onLayout }: { layout: HomeLayout; onLayout: 
 const workoutPhoto: Record<number, string> = {
   1: '/images/workouts/w1-lower-glass.webp',
   2: '/images/workouts/w2-upper-shoulder.webp',
-  3: '/images/workouts/w3-rest-swim.webp',
+  3: '/images/workouts/w6-cardio-thermal.webp',
   4: '/images/workouts/w4-lower-night-water.webp',
   5: '/images/workouts/w5-upper-back.webp',
-  6: '/images/workouts/w6-cardio-thermal.webp',
+  6: '/images/workouts/w3-rest-swim.webp',
   7: '/images/workouts/w7-rest-blur.webp',
 };
 
@@ -99,77 +99,103 @@ function dayLines(day: ProgrammeDay) {
   return dayKind(day.type) === 'cardio' ? day.options ?? [] : day.guidance ?? [];
 }
 
-function GridHome({ today, data, programme, initials, openWorkout, openHabits, mutate, layout, onLayout }: {
-  today: string; data: TrainingData; programme: ProgrammeSnapshot; initials: string;
-  openWorkout: (id: string, date: string) => void; openHabits: () => void; mutate: Mutate;
-  layout: HomeLayout; onLayout: (layout: HomeLayout) => void;
+const otherChoice = '__other';
+
+function chosenCardio(choice: string, other: string) {
+  return (choice === otherChoice ? other : choice).trim();
+}
+
+function CardioChoices({ options, choice, other, onChoice, onOther }: {
+  options: string[]; choice: string; other: string; onChoice: (value: string) => void; onOther: (value: string) => void;
 }) {
-  const progress = workoutsDoneThisWeek(data, today);
-  const [viewing, setViewing] = useState<number | null>(null);
+  const note = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (choice === otherChoice) note.current?.focus();
+  }, [choice]);
+  return <div className="cardio-choice">
+    <p className="fine">Choose what you did. It’s saved in today’s notes.</p>
+    <ChipGroup className="swap-options" label="What did you do?" value={choice} onChange={onChoice} options={[
+      ...options.map((option) => ({
+        value: option,
+        label: <><span className="row-copy"><span className="row-label">Option</span><span className="row-value">{option}</span></span></>,
+      })),
+      { value: otherChoice, label: <><span className="row-copy"><span className="row-label">Option</span><span className="row-value">Other</span></span></> },
+    ]} />
+    {choice === otherChoice && <label className="note-field">
+      <span>Note</span>
+      <textarea ref={note} rows={3} maxLength={1_900} placeholder="What did you do?" aria-label="Note for other cardio"
+        value={other} onChange={(event) => onOther(event.target.value)} />
+    </label>}
+  </div>;
+}
+
+function CompleteActivity({ day, done, note, mutate, openHabits, onCompleted }: {
+  day: ProgrammeDay; done?: { weekdayLong: string }; note?: string; mutate: Mutate; openHabits: () => void; onCompleted?: () => void;
+}) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const titleId = useId();
-  const days = contentBefore(programme.state, today).days.slice().sort((a, b) => a.day - b.day);
-  const activity = days.find((day) => day.day === viewing && dayKind(day.type) !== 'strength');
+  const ready = note === undefined || note.length > 0;
 
-  function open(day: ProgrammeDay) {
+  async function complete(again = false) {
+    if (busy || !ready) return;
     setError('');
-    setConfirming(false);
-    if (dayKind(day.type) === 'strength') {
-      const plan = weekPlans(data, today, undefined, programme).find((item) => item.day === day.day);
-      if (!plan) { setError('This workout is not in the programme.'); return; }
-      openWorkout(plan.id, today);
-      return;
-    }
-    setViewing(day.day);
-  }
-
-  async function start(day: ProgrammeDay, again = false) {
-    if (busy) return;
-    setError('');
-    if (!again && progress.done.has(day.day)) { setConfirming(true); return; }
+    if (!again && done) { setConfirming(true); return; }
     setConfirming(false);
     setBusy(true);
     try {
-      await mutate({ type: 'logWorkout', workoutNumber: day.day });
-      setViewing(null);
+      await mutate({ type: 'logWorkout', workoutNumber: day.day, ...(note ? { note } : {}) });
+      onCompleted?.();
       openHabits();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not save. Try again.');
     } finally { setBusy(false); }
   }
 
+  return <>
+    {error && <p className="notice" role="alert">{error}</p>}
+    <PrimaryButton disabled={busy || !ready} onClick={() => void complete()}>{busy ? 'Saving…' : done ? 'Log again' : 'Mark complete'}</PrimaryButton>
+    {confirming && done && <BottomSheet className="again-sheet" labelId={titleId} onClose={() => setConfirming(false)}>
+      <HeadingSentence id={titleId} className="heading-small" lead={`Do Workout ${day.day} again?`} follow={`You did ${day.title.toLowerCase()} on ${done.weekdayLong}.`} />
+      <p className="again-note">It'll be logged as an extra session. Your week still counts it once.</p>
+      <PrimaryButton onClick={() => void complete(true)}>Do again</PrimaryButton>
+      <PrimaryButton className="button-muted" onClick={() => setConfirming(false)}>Pick another</PrimaryButton>
+    </BottomSheet>}
+  </>;
+}
+
+function GridHome({ today, data, programme, initials, openWorkout, openHabits, openProgramme, mutate, layout, onLayout }: {
+  today: string; data: TrainingData; programme: ProgrammeSnapshot; initials: string;
+  openWorkout: (id: string, date: string) => void; openHabits: () => void; openProgramme: () => void; mutate: Mutate;
+  layout: HomeLayout; onLayout: (layout: HomeLayout) => void;
+}) {
+  const progress = workoutsDoneThisWeek(data, today);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const days = contentBefore(programme.state, today).days.slice().sort((a, b) => a.day - b.day);
+  const activity = days.find((day) => day.day === viewing && dayKind(day.type) !== 'strength');
+
+  function open(day: ProgrammeDay) {
+    setError('');
+    if (dayKind(day.type) === 'strength') {
+      const plan = weekPlans(data, today, undefined, programme).find((item) => item.day === day.day);
+      const logged = progress.done.get(day.day);
+      const id = logged?.planId ?? plan?.id;
+      if (!id) { setError('This workout is not in the programme.'); return; }
+      openWorkout(id, logged?.date ?? today);
+      return;
+    }
+    setViewing(day.day);
+  }
+
   if (activity) {
-    const done = progress.done.get(activity.day);
-    const kind = dayKind(activity.type);
-    const lines = dayLines(activity);
-    const kindLabel = kind === 'cardio' ? 'Cardio' : 'Active rest';
-    return <section className="screen screen-nav screen-overview">
-      <div className="screen-toolbar">
-        <RoundButton aria-label="Back to Today" onClick={() => { setViewing(null); setConfirming(false); setError(''); }}><ChevronLeft size={20} /></RoundButton>
-      </div>
-      <HeadingSentence lead={`${activity.title}.`} follow={activity.note} />
-      <p className="overview-progress" role="status">{done ? `Done ${done.weekday} · Day ${activity.day}` : `Day ${activity.day} · ${kindLabel}`}</p>
-      {lines.length ? <RowStack>
-        {lines.map((line, index) => <Row key={`${index}-${line}`} label={kind === 'cardio' ? 'Option' : 'Today'} value={line} />)}
-      </RowStack> : <p className="fine">Nothing listed for this day yet.</p>}
-      {error && <p className="notice" role="alert">{error}</p>}
-      <div className="screen-actions">
-        <PrimaryButton disabled={busy} onClick={() => void start(activity)}>{busy ? 'Saving…' : 'Start workout'}</PrimaryButton>
-      </div>
-      {confirming && done && <BottomSheet className="again-sheet" labelId={titleId} onClose={() => setConfirming(false)}>
-        <HeadingSentence id={titleId} className="heading-small" lead={`Do Workout ${activity.day} again?`} follow={`You did ${activity.title.toLowerCase()} on ${done.weekdayLong}.`} />
-        <p className="again-note">It'll be logged as an extra session. Your week still counts it once.</p>
-        <PrimaryButton onClick={() => void start(activity, true)}>Do again</PrimaryButton>
-        <PrimaryButton className="button-muted" onClick={() => setConfirming(false)}>Pick another</PrimaryButton>
-      </BottomSheet>}
-    </section>;
+    return <ActivityDay activity={activity} done={progress.done.get(activity.day)} mutate={mutate} openHabits={openHabits} onBack={() => setViewing(null)} />;
   }
 
   return <section className="screen screen-nav screen-home">
     <div className="home-bar">
-      <span className="home-avatar" aria-hidden="true">{initials}</span>
+      <button type="button" className="home-avatar" aria-label="Programme" onClick={openProgramme}>{initials}</button>
       <time className="home-date" dateTime={today}>{homeDate(today)}</time>
       <HomeLayoutSwitch layout={layout} onLayout={onLayout} />
     </div>
@@ -206,13 +232,41 @@ function GridHome({ today, data, programme, initials, openWorkout, openHabits, m
   </section>;
 }
 
-function WeekHome({ today, data, programme, firstName, openWorkout, layout, onLayout }: {
-  today: string; data: TrainingData; programme: ProgrammeSnapshot; firstName: string;
-  openWorkout: (id: string, date: string) => void;
+function ActivityDay({ activity, done, mutate, openHabits, onBack }: {
+  activity: ProgrammeDay; done?: { weekday: string; weekdayLong: string }; mutate: Mutate; openHabits: () => void; onBack: () => void;
+}) {
+  const kind = dayKind(activity.type);
+  const lines = dayLines(activity);
+  const cardio = kind === 'cardio';
+  const [choice, setChoice] = useState('');
+  const [other, setOther] = useState('');
+  const kindLabel = cardio ? 'Cardio' : 'Active rest';
+  return <section className="screen screen-nav screen-overview">
+    <div className="screen-toolbar">
+      <RoundButton aria-label="Back to Today" onClick={onBack}><ChevronLeft size={20} /></RoundButton>
+    </div>
+    <HeadingSentence lead={`${activity.title}.`} follow={activity.note} />
+    <p className="overview-progress" role="status">{done ? `Done ${done.weekday} · Day ${activity.day}` : `Day ${activity.day} · ${kindLabel}`}</p>
+    {cardio ? <CardioChoices options={lines} choice={choice} other={other} onChoice={setChoice} onOther={setOther} />
+      : lines.length ? <RowStack>
+        {lines.map((line, index) => <Row key={`${index}-${line}`} label="Today" value={line} />)}
+      </RowStack> : <p className="fine">Nothing listed for this day yet.</p>}
+    <div className="screen-actions">
+      <CompleteActivity day={activity} done={done} note={cardio ? chosenCardio(choice, other) : undefined}
+        mutate={mutate} openHabits={openHabits} onCompleted={onBack} />
+    </div>
+  </section>;
+}
+
+function WeekHome({ today, data, programme, initials, firstName, openWorkout, openHabits, openProgramme, mutate, layout, onLayout }: {
+  today: string; data: TrainingData; programme: ProgrammeSnapshot; initials: string; firstName: string;
+  openWorkout: (id: string, date: string) => void; openHabits: () => void; openProgramme: () => void; mutate: Mutate;
   layout: HomeLayout; onLayout: (layout: HomeLayout) => void;
 }) {
   const [previewDate, setPreviewDate] = useState(today);
   const [weekOf, setWeekOf] = useState(() => weekStart(today));
+  const [choice, setChoice] = useState('');
+  const [other, setOther] = useState('');
   const dates = Array.from({ length: 7 }, (_, index) => addDays(weekOf, index));
   const day = scheduledProgrammeDay(previewDate, data);
   const revision = revisionCovering(programme.state, previewDate);
@@ -227,7 +281,7 @@ function WeekHome({ today, data, programme, firstName, openWorkout, layout, onLa
   const kind = definition ? dayKind(definition.type) : 'strength';
   const plans = weekPlans(data, previewDate, undefined, programme);
   const plan = plans.find((item) => item.day === day);
-  const session = plan && data.sessions[sessionKey(previewDate, plan.id)];
+  const session = sessionForDate(data, previewDate, plan?.id);
   const latest = Object.values(data.sessions).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const resume = latest && !latest.finishedAt && latest !== session ? latest : undefined;
   const resumePlan = resume && workoutPlan(data, resume.date, resume.planId, programme);
@@ -239,7 +293,8 @@ function WeekHome({ today, data, programme, firstName, openWorkout, layout, onLa
     : definition?.guidance?.[0] ?? definition?.options?.join(' · ') ?? definition?.note;
   const completed = new Set(Object.values(data.sessions).filter((entry) => entry.finishedAt && entry.date >= weekOf && entry.date <= addDays(weekOf, 6)).map((entry) => entry.planId));
   function open() {
-    if (plan) openWorkout(plan.id, previewDate);
+    const id = session?.planId ?? plan?.id;
+    if (id) openWorkout(id, previewDate);
   }
   function shiftWeek(days: number) {
     const shifted = addDays(weekOf, days);
@@ -254,14 +309,16 @@ function WeekHome({ today, data, programme, firstName, openWorkout, layout, onLa
     : `${displayDate(weekOf)} – ${displayDate(addDays(weekOf, 6))}`;
   const dayLabel = kind === 'cardio' ? 'Cardio' : kind === 'rest' ? 'Rest' : `Day ${day}`;
   const greeting = firstName ? `Hi, ${firstName}.` : 'Hi.';
+  const activity = currentWeek && definition && kind !== 'strength' ? definition : undefined;
+  const activityDone = activity ? workoutsDoneThisWeek(data, today).done.get(activity.day) : undefined;
 
   return <section className="screen screen-nav screen-today">
     <div className="screen-toolbar">
-      <span />
+      <button type="button" className="home-avatar" aria-label="Programme" onClick={openProgramme}>{initials}</button>
       <HomeLayoutSwitch layout={layout} onLayout={onLayout} />
     </div>
     <HeadingSentence className="heading-small" lead={current ? greeting : viewingNext ? `${weekday}, next week.` : future ? `${weekday} preview.` : `${weekday} ${displayDate(previewDate)}.`} follow={summary} />
-    <PhotoHero src={`/images/days/${photo.src}`} position={photo.position} title={title} label={`${when} · ${dayLabel}`} onClick={plan ? open : undefined} />
+    <PhotoHero src={`/images/days/${photo.src}`} position={photo.position} title={title} label={`${when} · ${dayLabel}`} onClick={session || plan ? open : undefined} />
     {resume && resumePlan && <Pill className="pill-white" onClick={() => openWorkout(resume.planId, resume.date)}>
       Resume {dayTitle(resumePlan)} · {displayDate(resume.date)}
     </Pill>}
@@ -293,15 +350,17 @@ function WeekHome({ today, data, programme, firstName, openWorkout, layout, onLa
     {revision?.weekNote ? <details className="disclosure"><summary>Programme note</summary><p>{revision.weekNote}</p></details>
       : !!coachWeek?.notes?.length && <details className="disclosure"><summary>Brenna’s notes · Week {coachWeek.number}</summary>{coachWeek.notes.map((note, index) => <p key={index}>{note}</p>)}</details>}
     <div className="screen-actions">
-      {plan && <PrimaryButton onClick={open}>{action}</PrimaryButton>}
+      {(session || plan) && <PrimaryButton onClick={open}>{action}</PrimaryButton>}
+      {activity && kind === 'cardio' && <CardioChoices options={dayLines(activity)} choice={choice} other={other} onChoice={setChoice} onOther={setOther} />}
+      {activity && <CompleteActivity day={activity} done={activityDone} note={kind === 'cardio' ? chosenCardio(choice, other) : undefined} mutate={mutate} openHabits={openHabits} />}
       <WeeklyCheckInLink />
     </div>
   </section>;
 }
 
-export function Today({ today, data, programme, initials, firstName, openWorkout, openHabits, mutate }: {
+export function Today({ today, data, programme, initials, firstName, openWorkout, openHabits, openProgramme, mutate }: {
   today: string; data: TrainingData; programme: ProgrammeSnapshot; initials: string; firstName: string;
-  openWorkout: (id: string, date: string) => void; openHabits: () => void; mutate: Mutate;
+  openWorkout: (id: string, date: string) => void; openHabits: () => void; openProgramme: () => void; mutate: Mutate;
 }) {
   const [layout, setLayout] = useState(rememberedLayout);
   useEffect(() => {
@@ -314,7 +373,7 @@ export function Today({ today, data, programme, initials, firstName, openWorkout
     setLayout(next);
     try { localStorage.setItem(layoutKey, next); } catch { /* The choice still applies to this visit. */ }
   }
-  const shared = { today, data, programme, openWorkout, layout, onLayout };
-  if (layout === 'week') return <WeekHome {...shared} firstName={firstName} />;
-  return <GridHome {...shared} initials={initials} openHabits={openHabits} mutate={mutate} />;
+  const shared = { today, data, programme, initials, openWorkout, openProgramme, layout, onLayout };
+  if (layout === 'week') return <WeekHome {...shared} firstName={firstName} openHabits={openHabits} mutate={mutate} />;
+  return <GridHome {...shared} openHabits={openHabits} mutate={mutate} />;
 }

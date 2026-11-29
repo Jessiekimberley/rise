@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { revisionCovering, type ProgrammeSnapshot } from './prescription';
 import { canonicalVariant, dayKind, exerciseOptions, findPlan, programmeDays, type Exercise, type Plan } from './programme';
+import { swappedWeekSchedule } from './insights';
 import { mondayOf, programmeExercises, weekPlans, workoutPlan, type CoachWeek } from './weeks';
 import type { DocTarget } from './coach-doc';
 
@@ -69,7 +70,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('deleteCheckIn'), id: z.uuid() }),
   z.object({ type: z.literal('preparePublish'), id: z.uuid(), target: z.object({ documentId: z.string(), tabId: z.string() }) }),
   z.object({ type: z.literal('markPublished'), id: z.uuid(), text: z.string().trim().min(1).max(24_000) }),
-  z.object({ type: z.literal('logWorkout'), workoutNumber: z.number().int().min(1).max(7) }),
+  z.object({ type: z.literal('logWorkout'), workoutNumber: z.number().int().min(1).max(7), note: text.optional() }),
+  z.object({ type: z.literal('swapWeekDays'), week: date }),
 ]);
 
 export type Command = z.infer<typeof commandSchema> | { type: 'syncProgramme'; date: string; weeks: CoachWeek[] } |
@@ -224,6 +226,16 @@ function inAucklandWeek(iso: string, start: string, end: string) {
   return key >= start && key < end;
 }
 
+function cardioDayNote(existing: string | undefined, choice: string) {
+  const line = `Cardio: ${choice.trim()}`;
+  if (line.length > 2_000) throw new TrainingValidationError('That note is too long.');
+  const kept = (existing ?? '').split('\n').map((item) => item.trim()).filter((item) => item && !item.startsWith('Cardio: '));
+  while (kept.length && [...kept, line].join('\n').length > 2_000) kept.shift();
+  const next = [...kept, line].join('\n');
+  if (next.length > 2_000) throw new TrainingValidationError('That note is too long.');
+  return next;
+}
+
 function recordCompletion(data: TrainingData, workoutNumber: number, completedAt: string) {
   const start = mondayKey(aucklandKey(completedAt));
   const end = shiftDateKey(start, 7);
@@ -260,6 +272,12 @@ export function applyCommand(data: TrainingData, command: Command, now: string, 
     case 'saveSchedule':
       data.scheduledDays = { ...command.days, ...data.scheduledDays };
       return;
+    case 'swapWeekDays': {
+      const next = swappedWeekSchedule(data, command.week);
+      if (!next) throw new TrainingValidationError('Pick a week to move cardio.');
+      data.scheduledDays = next;
+      return;
+    }
     case 'syncProgramme': {
       const saved = data.weeks ??= {};
       for (const week of command.weeks) saved[week.number] = week;
@@ -324,7 +342,12 @@ export function applyCommand(data: TrainingData, command: Command, now: string, 
       const live = prescription ? revisionCovering(prescription.state, aucklandKey(now))?.days.find((item) => item.day === command.workoutNumber) : undefined;
       const day = live ?? programmeDays.find((item) => item.day === command.workoutNumber);
       if (!day || dayKind(day.type) === 'strength') throw new TrainingValidationError('Finish the strength workout to log it.');
+      const choice = command.note?.trim() ?? '';
+      if (choice && dayKind(day.type) !== 'cardio') throw new TrainingValidationError('Only cardio can record what you did.');
+      const date = aucklandKey(now);
+      const nextNote = choice ? cardioDayNote(data.dayNotes?.[date], choice) : '';
       recordCompletion(data, command.workoutNumber, now);
+      if (nextNote) data.dayNotes = { ...data.dayNotes, [date]: nextNote };
       return;
     }
   }
