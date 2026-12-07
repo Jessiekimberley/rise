@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { restDisplay } from '@/lib/insights';
 import { scheduleRestChime } from '@/lib/rest-audio';
@@ -53,9 +53,8 @@ const miniRadius = 19;
 const miniCircumference = 2 * Math.PI * miniRadius;
 const step = 15;
 
-export function RestTimer({ details, audio, close, onMini, dock }: {
+export function RestTimer({ details, audio, close, onMini }: {
   details: RestDetails; audio: ReturnType<typeof useRestAudio>; close: () => void; onMini?: (mini: boolean) => void;
-  dock?: HTMLElement | null;
 }) {
   const deadline = useRef(details.startedAt + details.seconds * 1_000);
   const audioRef = useRef(audio);
@@ -68,6 +67,8 @@ export function RestTimer({ details, audio, close, onMini, dock }: {
   const [collapsed, setCollapsed] = useState(true);
   const [offset, setOffset] = useState(0);
   const [pulse, setPulse] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const ready = useRef(false);
   audioRef.current = audio;
 
   function remainingNow() {
@@ -89,7 +90,12 @@ export function RestTimer({ details, audio, close, onMini, dock }: {
     }, reduce || vibrated ? 0 : 280);
   }
 
-  useEffect(() => { onMini?.(collapsed); }, [collapsed, onMini]);
+  useLayoutEffect(() => { onMini?.(collapsed); }, [collapsed, onMini]);
+  useLayoutEffect(() => { setSettled(true); }, []);
+  useEffect(() => {
+    const id = window.setTimeout(() => { ready.current = true; }, 400);
+    return () => window.clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     function update() {
@@ -154,26 +160,28 @@ export function RestTimer({ details, audio, close, onMini, dock }: {
   const fraction = total > 0 ? Math.min(1, seconds / total) : 0;
   const clock = restDisplay(seconds);
 
-  if (collapsed) {
-    const bar = <div className="rest-mini" role="region" aria-label="Rest timer, minimised">
-      <button type="button" className="rest-mini-open" aria-label="Expand timer" onClick={() => setCollapsed(false)}>
-        <span className="rest-mini-ring" aria-hidden="true">
-          <svg viewBox="0 0 44 44">
-            <circle cx="22" cy="22" r={miniRadius} />
-            <circle cx="22" cy="22" r={miniRadius} strokeDasharray={miniCircumference} strokeDashoffset={miniCircumference * (1 - fraction)} />
-          </svg>
-        </span>
-        <span className="rest-mini-copy">
-          <span role="timer" aria-live="off">{clock}</span>
-          <span>Rest · tap to expand</span>
-        </span>
-      </button>
-      <button type="button" className="rest-mini-skip" onClick={close}>Skip</button>
-    </div>;
-    return dock ? createPortal(bar, dock) : null;
+  function expand() {
+    if (!ready.current) return;
+    setCollapsed(false);
   }
 
-  return <section ref={sheet} className="rest-sheet" role="dialog" aria-label="Rest timer" tabIndex={-1}
+  if (collapsed) return <div className="rest-mini" role="region" aria-label="Rest timer">
+    <button type="button" className="rest-mini-open" aria-label="Expand timer" onClick={expand}>
+      <span className="rest-mini-ring" aria-hidden="true">
+        <svg viewBox="0 0 44 44">
+          <circle cx="22" cy="22" r={miniRadius} />
+          <circle cx="22" cy="22" r={miniRadius} strokeDasharray={miniCircumference} strokeDashoffset={miniCircumference * (1 - fraction)} />
+        </svg>
+      </span>
+      <span className="rest-mini-copy">
+        <span role="timer" aria-live="off">{clock}</span>
+        <span>Rest · tap to expand</span>
+      </span>
+    </button>
+    <button type="button" className="rest-mini-skip" onClick={close}>Skip</button>
+  </div>;
+
+  const openSheet = <section ref={sheet} className="rest-sheet" role="dialog" aria-label="Rest timer" tabIndex={-1}
     data-dragging={offset > 0 || undefined}
     style={offset ? { transform: `translateY(${offset}px)` } : undefined}
     onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setCollapsed(true); } }}
@@ -190,7 +198,7 @@ export function RestTimer({ details, audio, close, onMini, dock }: {
       </div>
       <div className="rest-stage">
         <button type="button" aria-label="Subtract 15 seconds" onClick={() => adjust(-step)}>−15</button>
-        <div className="rest-ring" data-pulse={pulse || undefined}>
+        <div className="rest-ring" data-settled={settled || undefined} data-pulse={pulse || undefined}>
           <svg aria-hidden="true" viewBox="0 0 196 196">
             <circle cx="98" cy="98" r={radius} />
             <circle cx="98" cy="98" r={radius} strokeDasharray={circumference} strokeDashoffset={circumference * (1 - fraction)} />
@@ -214,4 +222,5 @@ export function RestTimer({ details, audio, close, onMini, dock }: {
       </div>
     </div>
   </section>;
+  return createPortal(openSheet, document.body);
 }

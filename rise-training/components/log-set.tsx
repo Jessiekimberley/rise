@@ -1,7 +1,7 @@
 'use client';
 
 import { ChartNoAxesCombined, Check, ChevronLeft, Pencil, Play, Plus, Timer, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { compactSet, displayDate, matchingSets, pastSessions, restDisplay } from '@/lib/insights';
 import { extraIndex, extraKindFor, extraLabel, type ExtraKind, type SetLog, type TrainingData } from '@/lib/model';
 import { canonicalVariant, exerciseOptions, prescribedReps, type Exercise } from '@/lib/programme';
@@ -151,11 +151,11 @@ function SwipeDelete({ enabled, label, onDelete, onSwiped, children, current, do
 }
 
 export function LogSet({ rows, active, exerciseNumber, exerciseCount, workSetCount, date, data, note, close, choose, cues, rest, resting,
-  placeTimer, nextExercise, finishing, review, complete, save, remove, add, drop, saveNote }: {
+  timer, nextExercise, finishing, review, complete, save, remove, add, drop, saveNote }: {
   rows: LogSetRow[]; active: LogSetRow; exerciseNumber: number; exerciseCount: number; workSetCount: number; date: string; data: TrainingData;
   note: string;
   close: () => void; choose: (index: number) => void; cues: () => void; rest?: () => void; resting?: 'open' | 'mini';
-  placeTimer?: (node: HTMLDivElement | null) => void;
+  timer?: ReactNode;
   nextExercise?: string; finishing: boolean; review?: () => void;
   complete: () => Promise<void>; save: (set: SetLog) => Promise<void>; remove: () => Promise<void>;
   add: (kind?: ExtraKind) => Promise<void>; drop: (target: { index?: number; kind?: ExtraKind }) => Promise<void>;
@@ -170,7 +170,6 @@ export function LogSet({ rows, active, exerciseNumber, exerciseCount, workSetCou
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteError, setNoteError] = useState('');
   const noteInput = useRef<HTMLTextAreaElement>(null);
-  const timerSlot = useRef<HTMLDivElement>(null);
   const savingNote = useRef(false);
   const replaceWeight = useRef(new Set<string>());
   const weightFromTouch = useRef(false);
@@ -196,11 +195,6 @@ export function LogSet({ rows, active, exerciseNumber, exerciseCount, workSetCou
   useEffect(() => {
     if (noteOpen) noteInput.current?.focus();
   }, [noteOpen]);
-  useLayoutEffect(() => {
-    if (!resting) return;
-    placeTimer?.(timerSlot.current);
-    return () => placeTimer?.(null);
-  }, [resting, placeTimer]);
 
   const weightText = draft.weight.trim();
   const weight = /^[\d]*[.,]?\d+$|^\d+[.,]$/.test(weightText) ? Number(weightText.replace(',', '.')) : null;
@@ -409,21 +403,21 @@ export function LogSet({ rows, active, exerciseNumber, exerciseCount, workSetCou
           <Pencil size={16} strokeWidth={1.8} aria-hidden="true" />
         </button>
       </div>
+    </div>
+    <div className="logger-footer">
       {noteOpen && <section className="logger-note" aria-label={`${exercise.name} note`}>
         <textarea ref={noteInput} className="logger-note-input" rows={2} maxLength={2_000}
           aria-label={`${exercise.name} note`} placeholder="Note"
           value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} onBlur={() => void commitNote()} disabled={locked} />
         {noteError && <p className="notice" role="alert">{noteError}</p>}
       </section>}
-    </div>
-    <div className="logger-footer">
       {error && <p className="notice" role="alert">{error}</p>}
       <div className="logger-status">
         <strong role="status">{finishing ? 'All working sets logged' : extra ? name : `${name} of ${workSetCount}`}</strong>
         <span>Up next · {nextExercise ?? 'Submit record'}</span>
       </div>
       {resting
-        ? <div className="logger-action" ref={timerSlot} />
+        ? <div className="logger-action">{timer}</div>
         : <PrimaryButton type="submit" disabled={locked}>
           {busy ? 'Saving…' : finishing ? 'Done' : logged ? `Update ${name.toLowerCase()}` : `Log ${name.toLowerCase()}${startsRest ? ' · start rest' : ''}`}
         </PrimaryButton>}

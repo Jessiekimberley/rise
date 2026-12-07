@@ -174,7 +174,6 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
   const [cues, setCues] = useState(false);
   const [rest, setRest] = useState<RestDetails>();
   const [restMini, setRestMini] = useState(false);
-  const [timerSlot, setTimerSlot] = useState<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState<'discard' | 'again'>();
@@ -434,12 +433,14 @@ export function Workout({ date, today, planId, onPlan, onOpen, onLogToday, data,
       setSelection({ slotId: original.id, index: nextIndex });
     }
 
+    const timer = rest
+      ? <RestTimer key={rest.startedAt} details={rest} audio={audio} close={clearRest} onMini={setRestMini} />
+      : undefined;
     return <div className="workout-logging" data-rest={rest ? restMini ? 'mini' : 'open' : undefined}>
       {sessionBar}
-      {rest && <RestTimer key={rest.startedAt} details={rest} audio={audio} close={clearRest} onMini={setRestMini} dock={timerSlot} />}
       <div className="workout-exercise" hidden={cues}>
         <LogSet key={original.id} rows={rows} active={active} exerciseNumber={activeNumber} exerciseCount={slots.length}
-          resting={rest ? restMini ? 'mini' : 'open' : undefined} placeTimer={setTimerSlot}
+          resting={rest ? restMini ? 'mini' : 'open' : undefined} timer={timer}
           workSetCount={count} date={date} data={data} close={() => go()}
           choose={(position) => setSelection({ slotId: original.id, index: position })}
           cues={() => { setCues(true); window.scrollTo(0, 0); }}
